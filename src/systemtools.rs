@@ -1,14 +1,13 @@
+use crate::compat::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use crate::{
     boosters::{self, Entry, Operation as Op, entry, hint},
     core,
 };
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::mpsc,
@@ -501,7 +500,7 @@ fn open_regular(path: &Path, write: bool) -> Result<File, String> {
     let file = OpenOptions::new()
         .read(true)
         .write(write)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(crate::compat::NOFOLLOW_NONBLOCK)
         .open(path)
         .map_err(|e| e.to_string())?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
@@ -605,6 +604,7 @@ pub fn transform(
     let work = Work(folder);
     let temporary = work.0.join("output");
     let source = open_regular(path, false)?;
+    #[cfg(unix)]
     let fd = source.as_raw_fd();
     let mut command = Command::new("gpg");
     command
@@ -625,9 +625,14 @@ pub fn transform(
         command.arg("--decrypt");
     }
     // Refer to the parent's open descriptor without making it inheritable.
+    #[cfg(unix)]
     command
         .arg("--")
         .arg(format!("/proc/{}/fd/{fd}", std::process::id()));
+    // Windows has no /proc; hand GnuPG the checked path while the handle
+    // opened above keeps the file from being replaced.
+    #[cfg(windows)]
+    command.arg("--").arg(path);
     let report = run(&mut command, 120, Some(secret), None)?;
     drop(source);
     if !report.status.success() {
@@ -788,7 +793,7 @@ mod tests {
         let file = root.join("original.txt");
         fs::write(&file, "original").unwrap();
         let link = root.join("link");
-        std::os::unix::fs::symlink(&file, &link).unwrap();
+        crate::compat::fs::symlink(&file, &link).unwrap();
         assert!(regular(&link).is_err());
         assert!(regular(&root).is_err());
         assert!(regular(Path::new("/dev/null")).is_err());

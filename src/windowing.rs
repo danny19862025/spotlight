@@ -1,3 +1,4 @@
+use crate::compat::fs::{OpenOptionsExt, PermissionsExt};
 use crate::{
     boosters::{self, Entry, Operation},
     core,
@@ -7,7 +8,6 @@ use std::{
     collections::HashMap,
     fs,
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     sync::{Mutex, OnceLock, mpsc},
     time::Duration,
 };

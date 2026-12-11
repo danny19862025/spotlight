@@ -104,7 +104,7 @@ fn native_ui() {
                     assert!(!ui.visible.borrow().is_empty());assert!(ui.visible.borrow().iter().all(|r|matches!(r.action,Action::ClipboardImage(_)|Action::ClipboardTexture(_)|Action::VaultPin(_))));
                     ui.search.set_text("clip pinned");assert_eq!(ui.visible.borrow().len(),3);
                     let image=ui.visible.borrow().iter().find(|r|r.badge=="Secure image").unwrap().clone();
-                    use std::os::unix::fs::PermissionsExt;let path=core::data_dir().join("clipboard-vault.json");assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);ui.pin_clipboard(&image);assert!(Store::load().unwrap().pinned_clips.is_empty());assert_eq!(ui.secure_vault.lock().unwrap().entries(securevault::now()).unwrap().len(),1);
+                    use crate::compat::fs::PermissionsExt;let path=core::data_dir().join("clipboard-vault.json");assert_eq!(fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);ui.pin_clipboard(&image);assert!(Store::load().unwrap().pinned_clips.is_empty());assert_eq!(ui.secure_vault.lock().unwrap().entries(securevault::now()).unwrap().len(),1);
                     ui.clear_clipboard();let dialog=confirmation();confirmation_button(&dialog,"confirmation-cancel").emit_clicked();assert_eq!(clear_count(&root),2);
                 }
                 4=>{

@@ -1,0 +1,57 @@
+name: Windows build
+on:
+  push:
+    branches: [windows]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-rust
+      - run: rustc -vV && cargo clippy -V
+      - run: cargo fetch --locked
+      - run: cargo clippy --locked -- -D warnings
+      - run: cargo build --release --locked
+      - name: Package GTK runtime
+        run: packaging/windows/package.sh
+      - name: Start-up check
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
+          # The real launcher starts hidden and must keep running.
+          $p = Start-Process $exe -ArgumentList '--background' -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "spotlight.exe exited early with code $($p.ExitCode)" }
+          # A second launch hands over to the first one and exits.
+          $second = Start-Process $exe -ArgumentList '--quit' -PassThru -Wait
+          if ($second.ExitCode -ne 0) { throw "--quit returned $($second.ExitCode)" }
+          if (-not $p.WaitForExit(10000)) { $p.Kill(); throw 'Spotlight did not quit when asked' }
+          Write-Host 'Start, single instance and --quit work'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotlight-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256

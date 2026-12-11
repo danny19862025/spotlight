@@ -1,9 +1,9 @@
 //! No-code workflows compile to import-free WASM; desktop capabilities stay in the host UI.
+use crate::compat::fs::{DirBuilderExt, OpenOptionsExt};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
 };
 use wasmi::{Config, Engine, Linker, Module, Store};
@@ -313,7 +313,7 @@ pub fn load(id: &str) -> Result<Definition, String> {
     let mut bytes = Vec::new();
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(crate::compat::NOFOLLOW_NONBLOCK)
         .open(path(id)?)
         .map_err(|_| "Workflow file could not be opened")?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {

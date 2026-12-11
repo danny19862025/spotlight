@@ -1,9 +1,9 @@
+use crate::compat::fs::PermissionsExt;
 use crate::*;
 use serde::Deserialize;
-use std::{
-    fs,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
-};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -237,24 +237,37 @@ pub fn install(plugin: &Plugin) -> Result<(), String> {
             fs::set_permissions(stage.join(name), fs::Permissions::from_mode(0o600))
                 .map_err(|e| e.to_string())?;
         }
-        let source =
-            std::ffi::CString::new(stage.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-        let dest = std::ffi::CString::new(root.join(&plugin.id).as_os_str().as_bytes())
-            .map_err(|e| e.to_string())?;
-        unsafe extern "C" {
-            fn renameat2(
-                oldfd: i32,
-                old: *const std::ffi::c_char,
-                newfd: i32,
-                new: *const std::ffi::c_char,
-                flags: u32,
-            ) -> i32;
+        #[cfg(windows)]
+        {
+            // MoveFileEx refuses to replace an existing folder, so this cannot overwrite.
+            let dest = root.join(&plugin.id);
+            if dest.exists() {
+                return Err("Could not install without overwriting: plugin already exists".into());
+            }
+            fs::rename(&stage, &dest)
+                .map_err(|e| format!("Could not install without overwriting: {e}"))?;
         }
-        if unsafe { renameat2(-100, source.as_ptr(), -100, dest.as_ptr(), 1) } != 0 {
-            return Err(format!(
-                "Could not install without overwriting: {}",
-                std::io::Error::last_os_error()
-            ));
+        #[cfg(unix)]
+        {
+            let source =
+                std::ffi::CString::new(stage.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+            let dest = std::ffi::CString::new(root.join(&plugin.id).as_os_str().as_bytes())
+                .map_err(|e| e.to_string())?;
+            unsafe extern "C" {
+                fn renameat2(
+                    oldfd: i32,
+                    old: *const std::ffi::c_char,
+                    newfd: i32,
+                    new: *const std::ffi::c_char,
+                    flags: u32,
+                ) -> i32;
+            }
+            if unsafe { renameat2(-100, source.as_ptr(), -100, dest.as_ptr(), 1) } != 0 {
+                return Err(format!(
+                    "Could not install without overwriting: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
         }
         Ok(())
     })();

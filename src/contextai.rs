@@ -1,10 +1,10 @@
+use crate::compat::fs::OpenOptionsExt;
 use crate::{Ui, core, localai};
 use gtk::{gdk, glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
     fs,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
     path::Path,
     rc::Rc,
     sync::{
@@ -31,7 +31,7 @@ fn bounded(text: &str, limit: usize) -> &str {
 fn read(path: &Path, limit: usize) -> Result<String, String> {
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(crate::compat::NOFOLLOW_NONBLOCK)
         .open(path)
         .map_err(|_| "Context file could not be read")?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
@@ -446,7 +446,7 @@ mod tests {
         fs::write(root.join(".env"), "SECRET_ENV_FIXTURE").unwrap();
         fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
         fs::write(root.join("ignored.txt"), "PRIVATE_IGNORED_FIXTURE").unwrap();
-        std::os::unix::fs::symlink(root.join(".env"), root.join("package.json")).unwrap();
+        crate::compat::fs::symlink(root.join(".env"), root.join("package.json")).unwrap();
         fs::create_dir(root.join("target")).unwrap();
         fs::write(
             root.join("target/generated.txt"),

@@ -37,7 +37,7 @@ pub fn export(repo: &Path, push: bool, store: &core::Store) -> Result<String, St
             return Err("The export folder must be a real directory".into());
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            use std::os::unix::fs::DirBuilderExt;
+            use crate::compat::fs::DirBuilderExt;
             fs::DirBuilder::new()
                 .mode(0o700)
                 .create(&folder)
@@ -51,8 +51,8 @@ pub fn export(repo: &Path, push: bool, store: &core::Store) -> Result<String, St
         return Err("The export file cannot be a symbolic link".into());
     }
     let temp = folder.join(format!(".export-{}.tmp", gtk::glib::uuid_string_random()));
+    use crate::compat::fs::OpenOptionsExt;
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -219,7 +219,7 @@ mod tests {
         let commits = git(&repo, &["rev-list", "--count", "HEAD"]);
         export(&repo, false, &store).unwrap();
         assert_eq!(git(&repo, &["rev-list", "--count", "HEAD"]), commits);
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         assert_eq!(
             fs::metadata(repo.join("spotlight/export.json"))
                 .unwrap()

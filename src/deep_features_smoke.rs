@@ -68,7 +68,7 @@ fn backends() {
     let def = automation::Definition::new();
     let path = automation::save(&def).unwrap();
     assert_eq!(automation::load(&def.id).unwrap().name, def.name);
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600

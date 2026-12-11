@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod about;
 mod advanced;
 mod advanced_ui;
@@ -10,6 +11,7 @@ mod calendar;
 mod clipboard;
 mod clipimage;
 mod color;
+mod compat;
 mod contextai;
 mod core;
 mod currency;
@@ -62,6 +64,8 @@ mod updates;
 mod usability_smoke;
 mod wasmplugins;
 mod windowing;
+#[cfg(windows)]
+mod winplat;
 mod workflow;
 #[cfg(test)]
 mod workflow_smoke;
@@ -154,6 +158,7 @@ enum Action {
     DesktopSnippets,
     Query(String),
     Booster(boosters::Operation),
+    #[cfg_attr(windows, allow(dead_code))]
     App(gio::AppInfo),
     Page(Page),
     Open(String),
@@ -4071,7 +4076,7 @@ impl Ui {
                 v
             }
             Page::Scripts => {
-                use std::os::unix::fs::PermissionsExt;
+                use crate::compat::fs::PermissionsExt;
                 let dir = core::data_dir().join("scripts");
                 std::fs::read_dir(dir)
                     .into_iter()
@@ -4497,6 +4502,12 @@ impl Ui {
             && let Some(path) = gio::File::for_uri(uri).path()
             && !core::hidden_path(&path)
             && path.exists()
+            && !(cfg!(windows)
+                && path.extension().is_some_and(|e| {
+                    ["lnk", "url", "appref-ms"]
+                        .iter()
+                        .any(|s| e.eq_ignore_ascii_case(s))
+                }))
         {
             gtk::RecentManager::default().add_item(uri);
             let now = glib::DateTime::now_utc().map(|d| d.to_unix()).unwrap_or(0);
@@ -5711,6 +5722,23 @@ impl Ui {
         });
     }
 }
+#[cfg(windows)]
+fn applications() -> Vec<Item> {
+    winplat::start_menu_apps()
+        .into_iter()
+        .map(|(name, path)| {
+            item(
+                &format!("winapp:{}", name.to_lowercase()),
+                &name,
+                "",
+                "application-x-executable-symbolic",
+                "Application",
+                Action::Open(gio::File::for_path(&path).uri().to_string()),
+            )
+        })
+        .collect()
+}
+#[cfg(not(windows))]
 fn applications() -> Vec<Item> {
     gio::AppInfo::all()
         .into_iter()
@@ -5857,6 +5885,11 @@ fn build_with_mode(app: &gtk::Application, test: bool) -> Rc<Ui> {
         .decorated(false)
         .resizable(false)
         .build();
+    #[cfg(windows)]
+    window.connect_map(|window| {
+        let window = window.clone();
+        glib::idle_add_local_once(move || winplat::raise(window.upcast_ref()));
+    });
     let font_css = gtk::CssProvider::new();
     let theme_css = gtk::CssProvider::new();
     let interface_css = gtk::CssProvider::new();
@@ -9601,6 +9634,13 @@ fn capture_smoke(ui: Rc<Ui>) {
     });
 }
 fn main() -> glib::ExitCode {
+    // Match the Linux launcher, which also renders with Cairo: lower memory
+    // use and no dependence on the GPU driver's OpenGL/Vulkan support.
+    #[cfg(windows)]
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        // SAFETY: nothing else runs yet, so no thread reads the environment.
+        unsafe { std::env::set_var("GSK_RENDERER", "cairo") };
+    }
     let enable_startup = std::env::args().any(|a| a == "--autostart");
     let disable_startup = std::env::args().any(|a| a == "--no-autostart");
     if enable_startup || disable_startup {
@@ -9626,6 +9666,14 @@ fn main() -> glib::ExitCode {
             }
         };
     }
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--install-shortcut") {
+        println!(
+            "On Windows Spotlight opens with Alt+Space (Alt+Shift+Space if Alt+Space is taken)."
+        );
+        return glib::ExitCode::SUCCESS;
+    }
+    #[cfg(not(windows))]
     if std::env::args().any(|a| a == "--install-shortcut") {
         return match shortcut::install() {
             Ok(()) => glib::ExitCode::SUCCESS,
@@ -9635,6 +9683,32 @@ fn main() -> glib::ExitCode {
             }
         };
     }
+    #[cfg(windows)]
+    let test_run = std::env::args().any(|a| a.ends_with("smoke-test"));
+    #[cfg(windows)]
+    if !test_run && !winplat::claim_instance() {
+        // Another copy owns the hotkey: forward this launch to it.
+        let args: Vec<String> = std::env::args().collect();
+        let signal = if args.iter().any(|a| a == "--quit") {
+            Some(winplat::Signal::Quit)
+        } else if args.iter().any(|a| a == "--quick-note") {
+            Some(winplat::Signal::QuickNote)
+        } else if args.iter().any(|a| a == "--background") {
+            None
+        } else {
+            Some(winplat::Signal::Toggle)
+        };
+        if let Some(signal) = signal {
+            winplat::send(signal);
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+    #[cfg(windows)]
+    if !test_run && std::env::args().any(|a| a == "--quit" || a == "--diagnostics") {
+        eprintln!("Spotlight is not running");
+        return glib::ExitCode::FAILURE;
+    }
+    #[cfg(not(windows))]
     if let Some(action) = std::env::args().find_map(|a| match a.as_str() {
         "--quit" => Some("quit"),
         "--diagnostics" => Some("diagnostics"),
@@ -9672,6 +9746,7 @@ fn main() -> glib::ExitCode {
         };
     }
     let test = std::env::args().any(|a| a == "--smoke-test");
+    #[cfg(not(windows))]
     if !test && std::env::args().any(|a| a == "--background") {
         // A login entry must not toggle a launcher that is already running.
         let running = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
@@ -9703,6 +9778,9 @@ fn main() -> glib::ExitCode {
             "local.spotlight.Spotlight"
         })
         .build();
+    // Windows has no session bus; the instance mutex in winplat keeps one copy.
+    #[cfg(windows)]
+    app.set_flags(gio::ApplicationFlags::NON_UNIQUE);
     let ui: Rc<RefCell<Option<Rc<Ui>>>> = Rc::new(RefCell::new(None));
     let quit = gio::SimpleAction::new("quit", None);
     let weak = app.downgrade();
@@ -9833,6 +9911,26 @@ fn main() -> glib::ExitCode {
     let primary_lifetime = Rc::clone(&lifetime);
     app.connect_startup(move |app| {
         *primary_lifetime.borrow_mut() = Some(app.hold());
+        #[cfg(windows)]
+        {
+            let signals = winplat::listen();
+            let app = app.downgrade();
+            glib::timeout_add_local(Duration::from_millis(40), move || {
+                let Some(app) = app.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                while let Ok(signal) = signals.try_recv() {
+                    match signal {
+                        winplat::Signal::Toggle => app.activate(),
+                        winplat::Signal::Quit => app.quit(),
+                        winplat::Signal::QuickNote => {
+                            app.activate_action("quick-note", None);
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        }
     });
     let result = app.run_with_args(&["spotlight"]);
     lifetime.borrow_mut().take();

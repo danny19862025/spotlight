@@ -1,9 +1,9 @@
+use crate::compat::fs::MetadataExt;
 use crate::core;
 use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -727,6 +727,14 @@ pub fn signal_process(pid: u32, started: u64, signal: i32) -> Result<(), String>
     {
         return Err("Only your own processes can be terminated".into());
     }
+    terminate(pid, started, signal)
+}
+#[cfg(windows)]
+fn terminate(_pid: u32, _started: u64, _signal: i32) -> Result<(), String> {
+    Err("Ending processes from Spotlight is only available on Linux".into())
+}
+#[cfg(unix)]
+fn terminate(pid: u32, started: u64, signal: i32) -> Result<(), String> {
     let fd = unsafe { pidfd_open(pid as i32, 0) };
     if fd < 0 {
         return Err(std::io::Error::last_os_error().to_string());
@@ -742,6 +750,7 @@ pub fn signal_process(pid: u32, started: u64, signal: i32) -> Result<(), String>
         Err("Process exited or could not be terminated; search again".into())
     }
 }
+#[cfg(unix)]
 unsafe extern "C" {
     fn pidfd_open(pid: i32, flags: u32) -> i32;
     fn pidfd_send_signal(fd: i32, signal: i32, info: *const std::ffi::c_void, flags: u32) -> i32;

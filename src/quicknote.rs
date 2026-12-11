@@ -96,7 +96,7 @@ pub fn folder(vault: Option<&Path>, local: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn save(text: &str, vault: Option<&Path>, local: &Path) -> Result<SavedNote, String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use crate::compat::fs::{DirBuilderExt, OpenOptionsExt};
     if text.trim().is_empty() {
         return Err("Write a note before saving".into());
     }
@@ -225,7 +225,7 @@ mod tests {
         fs::create_dir_all(vault.join(".obsidian")).unwrap();
         let outside = base.join("outside");
         fs::create_dir(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, vault.join("Spotlight Quick Notes")).unwrap();
+        crate::compat::fs::symlink(&outside, vault.join("Spotlight Quick Notes")).unwrap();
         assert!(save("must not escape", Some(&vault), &base).is_err());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
         fs::remove_dir_all(base).unwrap();

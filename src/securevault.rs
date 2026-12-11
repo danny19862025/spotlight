@@ -1,4 +1,5 @@
 //! Encrypted-at-rest clipboard pins. The JSON envelope contains no plaintext payloads.
+use crate::compat::fs::{DirBuilderExt, OpenOptionsExt};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chacha20poly1305::{
@@ -10,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -148,7 +148,7 @@ impl Vault {
     fn load(&self) -> Result<Option<Envelope>, String> {
         let file = match fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .custom_flags(crate::compat::NOFOLLOW_NONBLOCK)
             .open(&self.path)
         {
             Ok(f) => f,

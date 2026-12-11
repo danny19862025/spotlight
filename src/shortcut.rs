@@ -1,3 +1,4 @@
+#![cfg_attr(windows, allow(dead_code))]
 use gtk::{gio, glib, prelude::*};
 pub fn install() -> Result<(), String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)

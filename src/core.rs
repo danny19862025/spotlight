@@ -6,10 +6,20 @@ use std::{
 };
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
+#[cfg(windows)]
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(|p| PathBuf::from(p).join("spotlight"))
+        .or_else(|| std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("Spotlight")))
+        .unwrap_or_else(|| home().join("AppData\\Roaming\\Spotlight"))
+}
+#[cfg(not(windows))]
 pub fn data_dir() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -61,7 +71,7 @@ impl Store {
         serde_json::from_slice(&fs::read(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     }
     pub fn save(&self) -> Result<(), String> {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let dir = data_dir();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
@@ -361,6 +371,7 @@ pub(crate) fn index_files_in(root: &Path) -> Result<Vec<PathBuf>, String> {
             let s = name.to_string_lossy();
             if s.starts_with('.')
                 || ["node_modules", "target", "vendor", "__pycache__"].contains(&s.as_ref())
+                || (cfg!(windows) && depth == 0 && ["AppData", "NTUSER.DAT"].contains(&s.as_ref()))
             {
                 continue;
             }

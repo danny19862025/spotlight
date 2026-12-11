@@ -1,5 +1,12 @@
+#[cfg(not(windows))]
 use gtk::{gio, prelude::*};
 
+#[cfg(windows)]
+pub fn open(uri: &str) -> Result<(), String> {
+    crate::winplat::shell_open(uri)
+}
+
+#[cfg(not(windows))]
 pub fn open(uri: &str) -> Result<(), String> {
     let file = gio::File::for_uri(uri);
     if file.path().is_some_and(|path| path.is_dir()) {
@@ -10,6 +17,7 @@ pub fn open(uri: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(not(windows))]
 fn is_file_manager(app: &gio::DesktopAppInfo) -> bool {
     let categories = app.categories().unwrap_or_default();
     !app.boolean("Terminal")
@@ -21,6 +29,7 @@ fn is_file_manager(app: &gio::DesktopAppInfo) -> bool {
             .any(|category| category == "TerminalEmulator")
 }
 
+#[cfg(not(windows))]
 fn open_folder(uri: &str) -> Result<(), String> {
     // Folder MIME associations can point at terminal launchers (for example Kitty).
     // Ask the desktop file manager to show the folder itself instead.
@@ -70,7 +79,7 @@ fn open_folder(uri: &str) -> Result<(), String> {
     Err(last_error.unwrap_or_else(|| "No file manager could open this folder. Install or enable a file manager such as Files, Dolphin, or Thunar.".into()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
     use gtk::glib;

@@ -1,9 +1,10 @@
 use crate::core;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -418,7 +419,9 @@ fn run_inner(
             .arg(manifest.module_path()?)
             .env_clear();
         // A sandbox worker must not outlive Spotlight, including abrupt exits.
+        #[cfg(unix)]
         let parent = std::process::id() as i32;
+        #[cfg(unix)]
         unsafe {
             command.pre_exec(move || {
                 if prctl(1, 9usize, 0usize, 0usize, 0usize) != 0 {
@@ -462,8 +465,7 @@ fn run_inner(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
+        .spawn_group()
         .map_err(|e| format!("Could not start {}: {e}", manifest.name))?;
     if let Some(input) = input {
         let mut pipe = child.stdin.take().unwrap();
@@ -569,9 +571,7 @@ fn run_inner(
     })();
     drop(rx);
     if result.is_err() || done {
-        unsafe {
-            kill(-group, 9);
-        }
+        kill_group(group);
         let _ = child.wait();
         return result;
     }
@@ -596,9 +596,7 @@ fn run_inner(
                 std::thread::sleep(Duration::from_millis(20))
             }
             _ => {
-                unsafe {
-                    kill(-group, 9);
-                }
+                kill_group(group);
                 let _ = child.wait();
                 return Err("Extension timed out or was cancelled".into());
             }
@@ -606,6 +604,38 @@ fn run_inner(
     }
     Ok(())
 }
+trait SpawnGroup {
+    fn spawn_group(&mut self) -> std::io::Result<std::process::Child>;
+}
+impl SpawnGroup for Command {
+    #[cfg(unix)]
+    fn spawn_group(&mut self) -> std::io::Result<std::process::Child> {
+        self.process_group(0).spawn()
+    }
+    #[cfg(windows)]
+    fn spawn_group(&mut self) -> std::io::Result<std::process::Child> {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        self.creation_flags(0x0000_0200 | 0x0800_0000).spawn()
+    }
+}
+#[cfg(unix)]
+fn kill_group(group: i32) {
+    unsafe {
+        kill(-group, 9);
+    }
+}
+#[cfg(windows)]
+fn kill_group(group: i32) {
+    let _ = crate::compat::no_window(Command::new("taskkill").args([
+        "/F",
+        "/T",
+        "/PID",
+        &group.to_string(),
+    ]))
+    .status();
+}
+#[cfg(unix)]
 unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
     fn prctl(option: i32, ...) -> i32;
@@ -678,7 +708,7 @@ mod tests {
         manifest.command.clear();
         manifest.module = Some("../outside.wasm".into());
         assert!(manifest.validate().is_err());
-        std::os::unix::fs::symlink(root.join("outside.wasm"), root.join("plugin/link.wasm"))
+        crate::compat::fs::symlink(root.join("outside.wasm"), root.join("plugin/link.wasm"))
             .unwrap();
         manifest.module = Some("link.wasm".into());
         assert!(manifest.validate().is_err());

@@ -347,7 +347,7 @@ fn transform(tool: Tool, path: &Path) -> Result<Outcome, String> {
         "input.{}",
         path.extension().unwrap_or_default().to_string_lossy()
     ));
-    std::os::unix::fs::symlink(&path, &input).map_err(|e| e.to_string())?;
+    crate::compat::fs::symlink(&path, &input).map_err(|e| e.to_string())?;
     if available("vips") {
         let mut cmd = Command::new("vips");
         if tool == Tool::Resize {
@@ -393,7 +393,7 @@ fn transform(tool: Tool, path: &Path) -> Result<Outcome, String> {
             "{stem}-{suffix}{}{ext}",
             if n == 1 { ".".into() } else { format!("-{n}.") }
         ));
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::compat::fs::OpenOptionsExt;
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -433,7 +433,7 @@ pub fn compress_capture(bytes: &[u8]) -> Result<Vec<u8>, String> {
 pub struct Work(pub PathBuf);
 impl Work {
     pub fn new() -> Result<Self, String> {
-        use std::os::unix::fs::DirBuilderExt;
+        use crate::compat::fs::DirBuilderExt;
         let path = std::env::temp_dir().join(format!(
             "spotlight-tools-{}",
             gtk::glib::uuid_string_random()

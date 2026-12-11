@@ -1,11 +1,7 @@
+use crate::compat::fs::{OpenOptionsExt, PermissionsExt};
 use crate::core::{self, TextItem};
 use serde_json::json;
-use std::{
-    fs,
-    io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::PathBuf,
-};
+use std::{fs, io::Write, path::PathBuf};
 
 pub fn validate(trigger: &str, snippets: &[TextItem], index: Option<usize>) -> Result<(), String> {
     if trigger.is_empty() {

@@ -323,8 +323,8 @@ fn cheat(command: &str) -> Result<Vec<Entry>, String> {
     ))
 }
 fn save_cache(path: &std::path::Path, text: &str) -> Result<(), std::io::Error> {
+    use crate::compat::fs::{OpenOptionsExt, PermissionsExt};
     use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;

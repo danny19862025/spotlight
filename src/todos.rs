@@ -1,5 +1,6 @@
+use crate::compat::fs::OpenOptionsExt;
 use crate::{Action, Item, core, item, workflow::Operation};
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{fs, io::Write, path::Path};
 
 pub fn read(path: &Path) -> Result<String, String> {
     match fs::metadata(path) {

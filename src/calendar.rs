@@ -330,7 +330,7 @@ pub fn desktop_events(query: &str) -> Result<Vec<Event>, String> {
 }
 
 fn save_local(ical: &str, root: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use crate::compat::fs::{DirBuilderExt, OpenOptionsExt};
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -710,7 +710,7 @@ mod tests {
         let path = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
         let stored = fs::read_to_string(&path).unwrap();
         assert!(stored.starts_with("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         assert_eq!(
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600

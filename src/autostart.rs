@@ -1,3 +1,4 @@
+#![cfg_attr(windows, allow(dead_code))]
 use gtk::glib;
 use std::{
     fs,
@@ -92,7 +93,7 @@ fn configure_at(path: &Path, executable: &Path, enabled: bool) -> Result<(), Str
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let temporary = path.with_file_name(format!(".spotlight-{}.tmp", std::process::id()));
     let result = (|| -> std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::compat::fs::OpenOptionsExt;
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -107,6 +108,11 @@ fn configure_at(path: &Path, executable: &Path, enabled: bool) -> Result<(), Str
     }
     result.map_err(|e| e.to_string())
 }
+#[cfg(windows)]
+pub fn configure(enabled: bool) -> Result<(), String> {
+    crate::winplat::configure_autostart(enabled)
+}
+#[cfg(not(windows))]
 pub fn configure(enabled: bool) -> Result<(), String> {
     let path = location();
     configure_at(&path, &executable()?, enabled)?;

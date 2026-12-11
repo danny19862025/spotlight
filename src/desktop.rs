@@ -466,7 +466,7 @@ fn target_scheme(
 }
 
 fn toggle_theme() -> Result<String, String> {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let current = theme()?;
     let path = crate::core::data_dir().join("desktop-themes.json");
     let mut prefs: ThemePreferences = match fs::read(&path) {

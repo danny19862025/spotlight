@@ -1,0 +1,22 @@
+1 ICON "spotlight.ico"
+
+1 VERSIONINFO
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Spotlight launcher"
+      VALUE "ProductName", "Spotlight"
+      VALUE "InternalName", "spotlight"
+      VALUE "OriginalFilename", "spotlight.exe"
+      VALUE "LegalCopyright", "MIT License"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
