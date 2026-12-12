@@ -25,9 +25,19 @@ struct Step {
 pub fn examples(app: &str) -> Vec<(String, String)> {
     catalog::topics(app)
         .into_iter()
-        .filter_map(|step| match step.action {
-            Some(Action::Search(query)) => Some((step.title.to_string(), query)),
-            _ => None,
+        .flat_map(|step| {
+            // The demo search plus every example line shown on the topic.
+            let mut queries: Vec<String> = match &step.action {
+                Some(Action::Search(query)) => vec![query.clone()],
+                _ => Vec::new(),
+            };
+            queries.extend(step.example.lines().map(|line| line.trim().to_string()));
+            let title = step.title;
+            queries
+                .into_iter()
+                .filter(|q| !q.is_empty() && q.len() < 120)
+                .map(move |q| (title.to_string(), q))
+                .collect::<Vec<_>>()
         })
         .collect()
 }

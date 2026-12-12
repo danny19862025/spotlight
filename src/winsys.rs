@@ -251,27 +251,54 @@ pub fn capture_screen() -> Result<(i32, i32, Vec<u8>), String> {
     }
 }
 
-/// Clicks the left mouse button where the pointer is (used by the feature matrix test).
-pub fn click() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-    };
-    let event = |flags| INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: 0,
-                dy: 0,
-                mouseData: 0,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
+/// Input a person would give, used by the Windows tests.
+pub mod test_input {
+    use super::*;
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{
+            INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
         },
+        WindowsAndMessaging::SetCursorPos,
     };
-    let inputs = [event(MOUSEEVENTF_LEFTDOWN), event(MOUSEEVENTF_LEFTUP)];
-    unsafe {
-        SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+
+    fn mouse(down: u32, up: u32) {
+        let event = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [event(down), event(up)];
+        unsafe {
+            SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+    pub fn click() {
+        mouse(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+    }
+    pub fn right_click() {
+        mouse(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
+    }
+    pub fn escape() {
+        let _ = press(VK_ESCAPE);
+    }
+    /// Moves the pointer to the middle of the primary screen.
+    pub fn center_pointer() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXSCREEN, SM_CYSCREEN};
+        unsafe {
+            SetCursorPos(
+                GetSystemMetrics(SM_CXSCREEN) / 2,
+                GetSystemMetrics(SM_CYSCREEN) / 2,
+            );
+        }
     }
 }
 

@@ -9905,6 +9905,11 @@ fn main() -> glib::ExitCode {
         }
         let built = build(app);
         if test {
+            #[cfg(windows)]
+            if std::env::args().any(|a| a == "--color-picker-test") {
+                color_picker_test(Rc::clone(&built));
+                return;
+            }
             if std::env::args().any(|a| a == "--feature-matrix") {
                 feature_matrix(Rc::clone(&built));
             } else if std::env::args().any(|a| a == "--superpowers-smoke-test") {
@@ -10013,6 +10018,8 @@ fn feature_matrix(ui: Rc<Ui>) {
     let out_path = std::env::var_os("SPOTLIGHT_MATRIX_OUT").expect("SPOTLIGHT_MATRIX_OUT");
     let mut out = std::fs::File::create(out_path).unwrap();
     let mut cases = guide::examples("notepad");
+    let mut seen = std::collections::HashSet::new();
+    cases.retain(|(_, query)| seen.insert(query.to_lowercase()));
     for extra in [
         "pick color",
         "measure",
@@ -10093,7 +10100,10 @@ fn feature_matrix(ui: Rc<Ui>) {
                         .as_ref()
                         .is_some_and(|i| matches!(i.action, Action::PickColor))
                     {
-                        glib::timeout_add_local_once(Duration::from_millis(800), winsys::click);
+                        glib::timeout_add_local_once(
+                            Duration::from_millis(800),
+                            winsys::test_input::click,
+                        );
                     }
                     since.set(std::time::Instant::now());
                     stage.set(2);
@@ -10130,6 +10140,96 @@ fn feature_matrix(ui: Rc<Ui>) {
                 index.set(index.get() + 1);
                 stage.set(0);
             }
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// Fills the screen with a known color and checks that the picker reads it
+/// exactly, and that Escape and a right click cancel. Exits 1 on any failure.
+#[cfg(windows)]
+fn color_picker_test(ui: Rc<Ui>) {
+    const COLOR: &str = "#12AB34";
+    let backdrop = gtk::Window::builder()
+        .application(&ui.window.application().unwrap())
+        .decorated(false)
+        .build();
+    backdrop.set_widget_name("picker-backdrop");
+    let css = gtk::CssProvider::new();
+    css.load_from_data(&format!("#picker-backdrop {{ background: {COLOR}; }}"));
+    gtk::style_context_add_provider_for_display(
+        &WidgetExt::display(&backdrop),
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_USER + 10,
+    );
+    backdrop.fullscreen();
+    backdrop.present();
+    // (name, input, text the notice must contain)
+    let cases: Vec<(&str, fn(), String)> = vec![
+        (
+            "click picks the exact color",
+            winsys::test_input::click,
+            format!("Copied {COLOR}"),
+        ),
+        (
+            "Escape cancels",
+            winsys::test_input::escape,
+            "cancelled".into(),
+        ),
+        (
+            "right click cancels",
+            winsys::test_input::right_click,
+            "cancelled".into(),
+        ),
+        (
+            "picks again after cancelling",
+            winsys::test_input::click,
+            format!("Copied {COLOR}"),
+        ),
+    ];
+    let index = Cell::new(0usize);
+    let stage = Cell::new(0u8);
+    let since = Cell::new(std::time::Instant::now());
+    let failures = Cell::new(0u32);
+    glib::timeout_add_local(Duration::from_millis(50), move || {
+        let elapsed = since.get().elapsed();
+        if stage.get() == 0 && elapsed < Duration::from_millis(1500) {
+            return glib::ControlFlow::Continue; // let the backdrop appear
+        }
+        let Some((name, input, expected)) = cases.get(index.get()) else {
+            println!("Color picker test finished: {} failure(s)", failures.get());
+            std::process::exit(i32::from(failures.get() > 0));
+        };
+        match stage.get() {
+            0 | 1 => {
+                backdrop.present();
+                winsys::test_input::center_pointer();
+                ui.error("");
+                ui.pick_color();
+                since.set(std::time::Instant::now());
+                stage.set(2);
+            }
+            2 if elapsed >= Duration::from_millis(700) => {
+                input();
+                since.set(std::time::Instant::now());
+                stage.set(3);
+            }
+            3 if !ui.picking_color.get() || elapsed > Duration::from_secs(5) => {
+                let notice = ui.notice.text().to_string();
+                let passed = !ui.picking_color.get() && notice.contains(expected.as_str());
+                if !passed {
+                    failures.set(failures.get() + 1);
+                }
+                eprintln!("{} {name}: {notice}", if passed { "PASS" } else { "FAIL" });
+                println!(
+                    "{}",
+                    serde_json::json!({"test": name, "passed": passed, "notice": notice})
+                );
+                index.set(index.get() + 1);
+                since.set(std::time::Instant::now());
+                stage.set(1);
+            }
+            _ => {}
         }
         glib::ControlFlow::Continue
     });

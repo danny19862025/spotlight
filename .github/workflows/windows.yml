@@ -51,7 +51,7 @@ jobs:
           Write-Host 'Start, single instance and --quit work'
       - name: Feature matrix
         shell: pwsh
-        timeout-minutes: 30
+        timeout-minutes: 55
         run: |
           $dir = Get-ChildItem dist -Directory | Select-Object -First 1
           $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
@@ -59,12 +59,25 @@ jobs:
           $env:SPOTLIGHT_MATRIX_OUT = Join-Path $env:RUNNER_TEMP 'feature-matrix.jsonl'
           $log = Join-Path $env:RUNNER_TEMP 'feature-matrix.log'
           $p = Start-Process $exe -ArgumentList '--smoke-test','--feature-matrix' -PassThru -RedirectStandardError $log
-          if (-not $p.WaitForExit(1500000)) { $p.Kill(); Write-Warning 'Feature matrix timed out' }
+          if (-not $p.WaitForExit(3000000)) { $p.Kill(); Write-Warning 'Feature matrix timed out' }
           Copy-Item $env:SPOTLIGHT_MATRIX_OUT dist/ -ErrorAction SilentlyContinue
           Write-Host '----- FEATURE MATRIX -----'
           Get-Content $env:SPOTLIGHT_MATRIX_OUT -Encoding utf8
           Write-Host '----- STDERR -----'
           Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
+      - name: Color picker test
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'spotlight-picker'
+          $out = Join-Path $env:RUNNER_TEMP 'picker.out'
+          $err = Join-Path $env:RUNNER_TEMP 'picker.err'
+          $p = Start-Process $exe -ArgumentList '--smoke-test','--color-picker-test' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Color picker test timed out' }
+          Get-Content $err | Select-String '^(PASS|FAIL)'
+          if ($p.ExitCode -ne 0) { throw "Color picker test failed (exit $($p.ExitCode))" }
       - uses: actions/upload-artifact@v4
         with:
           name: spotlight-windows-x64
