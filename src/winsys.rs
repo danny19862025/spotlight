@@ -243,7 +243,7 @@ pub fn capture_screen() -> Result<(i32, i32, Vec<u8>), String> {
         if rows != height {
             return Err("Windows did not allow the screen to be captured".into());
         }
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2); // BGRA -> RGBA
             pixel[3] = 255;
         }
