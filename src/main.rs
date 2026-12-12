@@ -3733,16 +3733,26 @@ impl Ui {
             operation,
             boosters::Operation::FocusWindow(_) | boosters::Operation::SwitchDesktop(_)
         );
-        if switching {
-            self.window.set_visible(false);
-        }
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            if switching {
-                std::thread::sleep(Duration::from_millis(250));
+        // Windows only lets the app in front hand over focus, so switch
+        // first and hide afterwards.
+        if cfg!(windows) && switching {
+            let result = boosters::execute(operation);
+            if result.is_ok() {
+                self.window.set_visible(false);
             }
-            let _ = tx.send(boosters::execute(operation));
-        });
+            let _ = tx.send(result);
+        } else {
+            if switching {
+                self.window.set_visible(false);
+            }
+            std::thread::spawn(move || {
+                if switching {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                let _ = tx.send(boosters::execute(operation));
+            });
+        }
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(80), move || {
             let Some(ui) = weak.upgrade() else {
