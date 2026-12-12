@@ -9,6 +9,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         shell: msys2 {0}
@@ -88,3 +90,15 @@ jobs:
             dist/*.zip
             dist/*.zip.sha256
             dist/feature-matrix.jsonl
+      - name: Publish windows-latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete windows-latest --cleanup-tag --yes 2>$null
+          $files = Get-ChildItem dist -File -Filter '*.zip*' | ForEach-Object FullName
+          gh release create windows-latest @files --target $env:GITHUB_SHA --prerelease `
+            --title 'Spotlight for Windows (latest build)' `
+            --notes "Built from $env:GITHUB_SHA. Extract the zip and double-click Install Spotlight.cmd."
