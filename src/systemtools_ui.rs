@@ -332,7 +332,11 @@ impl Ui {
                     let mut theme = ui.store.borrow().theme.clone();
                     theme.accent = hex;
                     match ui.set_theme(theme) {
-                        Ok(()) => ui.error("KDE and Spotlight accent changed"),
+                        Ok(()) => ui.error(if cfg!(windows) {
+                            "Spotlight accent changed"
+                        } else {
+                            "KDE and Spotlight accent changed"
+                        }),
                         Err(_) => ui.error("KDE accent changed · could not save Spotlight accent"),
                     }
                 }

@@ -746,8 +746,13 @@ pub mod windows {
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
             }
+            // Windows only lets the app the user last used take the front;
+            // a released Alt key counts as input and lifts that lock.
             if SetForegroundWindow(hwnd) == 0 {
-                return Err("Windows did not allow switching to that window".into());
+                let _ = super::press(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_MENU);
+                if SetForegroundWindow(hwnd) == 0 {
+                    return Err("Windows did not allow switching to that window".into());
+                }
             }
         }
         Ok("Switched window".into())

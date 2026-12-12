@@ -218,7 +218,11 @@ pub fn fetch(query: &Query) -> Result<Vec<Entry>, String> {
             let hex = accent(value)?;
             Ok(vec![action(
                 format!("Set accent to {hex}"),
-                "Apply KDE accent and Spotlight accent · keeps your other theme colors",
+                if cfg!(windows) {
+                    "Apply as Spotlight's accent · keeps your other theme colors"
+                } else {
+                    "Apply KDE accent and Spotlight accent · keeps your other theme colors"
+                },
                 "Appearance",
                 Operation::Accent(hex),
             )])
