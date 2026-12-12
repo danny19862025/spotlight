@@ -1,7 +1,7 @@
 name: Windows build
 on:
   push:
-    branches: [windows]
+    branches: [windows, windows-*]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -49,9 +49,23 @@ jobs:
           if ($second.ExitCode -ne 0) { throw "--quit returned $($second.ExitCode)" }
           if (-not $p.WaitForExit(10000)) { $p.Kill(); throw 'Spotlight did not quit when asked' }
           Write-Host 'Start, single instance and --quit work'
+      - name: Feature matrix
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'spotlight-appdata'
+          $env:SPOTLIGHT_MATRIX_OUT = Join-Path $env:RUNNER_TEMP 'feature-matrix.jsonl'
+          $p = Start-Process $exe -ArgumentList '--smoke-test','--feature-matrix' -PassThru
+          if (-not $p.WaitForExit(1500000)) { $p.Kill(); Write-Warning 'Feature matrix timed out' }
+          Copy-Item $env:SPOTLIGHT_MATRIX_OUT dist/ -ErrorAction SilentlyContinue
+          Write-Host '----- FEATURE MATRIX -----'
+          Get-Content $env:SPOTLIGHT_MATRIX_OUT -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: spotlight-windows-x64
           path: |
             dist/*.zip
             dist/*.zip.sha256
+            dist/feature-matrix.jsonl

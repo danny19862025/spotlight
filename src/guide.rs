@@ -21,6 +21,17 @@ struct Step {
     action: Option<Action>,
 }
 
+/// Every Guide topic with the search it demonstrates (used by the feature matrix test).
+pub fn examples(app: &str) -> Vec<(String, String)> {
+    catalog::topics(app)
+        .into_iter()
+        .filter_map(|step| match step.action {
+            Some(Action::Search(query)) => Some((step.title.to_string(), query)),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn panel(
     app: String,
     initial: usize,

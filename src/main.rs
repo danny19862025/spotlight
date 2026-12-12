@@ -9860,7 +9860,9 @@ fn main() -> glib::ExitCode {
         }
         let built = build(app);
         if test {
-            if std::env::args().any(|a| a == "--superpowers-smoke-test") {
+            if std::env::args().any(|a| a == "--feature-matrix") {
+                feature_matrix(Rc::clone(&built));
+            } else if std::env::args().any(|a| a == "--superpowers-smoke-test") {
                 smoke_superpowers(Rc::clone(&built));
             } else if std::env::args().any(|a| a == "--plus-smoke-test") {
                 smoke_plus(Rc::clone(&built));
@@ -9935,4 +9937,138 @@ fn main() -> glib::ExitCode {
     let result = app.run_with_args(&["spotlight"]);
     lifetime.borrow_mut().take();
     result
+}
+
+fn action_kind(action: &Action) -> &'static str {
+    match action {
+        Action::Booster(_) => "booster",
+        Action::App(_) => "app",
+        Action::Page(_) => "page",
+        Action::Open(_) => "open",
+        Action::Copy(_) => "copy",
+        Action::System(_) => "system",
+        Action::Window(_) => "window",
+        Action::Quit => "quit",
+        Action::PickColor => "pick-color",
+        Action::MeasureScreen => "measure-screen",
+        Action::Caffeinate => "caffeinate",
+        Action::Desktop(_) => "desktop",
+        Action::Query(_) => "query",
+        Action::Script(_) => "script",
+        Action::Noop => "noop",
+        _ => "other",
+    }
+}
+
+/// Types every Guide example into search, records the results and any error,
+/// then runs the top result when that is safe on a disposable test machine.
+/// Writes one JSON line per example to SPOTLIGHT_MATRIX_OUT.
+fn feature_matrix(ui: Rc<Ui>) {
+    use std::io::Write;
+    let out_path = std::env::var_os("SPOTLIGHT_MATRIX_OUT").expect("SPOTLIGHT_MATRIX_OUT");
+    let mut out = std::fs::File::create(out_path).unwrap();
+    let mut cases = guide::examples("notepad");
+    for extra in [
+        "pick color",
+        "measure",
+        "screenshot",
+        "2+2",
+        "emoji smile",
+        "clip",
+    ] {
+        cases.push(("extra".into(), extra.into()));
+    }
+    ui.load_recents();
+    let index = Cell::new(0usize);
+    let stage = Cell::new(0u8);
+    let since = Cell::new(std::time::Instant::now());
+    let record = RefCell::new(serde_json::Value::Null);
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        let Some((title, query)) = cases.get(index.get()) else {
+            println!("Feature matrix finished: {} cases", cases.len());
+            std::process::exit(0);
+        };
+        let elapsed = since.get().elapsed();
+        match stage.get() {
+            0 => {
+                ui.page(Page::Root);
+                ui.window.present();
+                ui.error("");
+                ui.search.set_text(query);
+                since.set(std::time::Instant::now());
+                stage.set(1);
+            }
+            1 => {
+                let busy = !ui.booster_pending.borrow().is_empty() || ui.recents_loading.get();
+                if (busy || elapsed < Duration::from_millis(800))
+                    && elapsed < Duration::from_secs(20)
+                {
+                    return glib::ControlFlow::Continue;
+                }
+                let rows: Vec<_> = ui
+                    .visible
+                    .borrow()
+                    .iter()
+                    .take(4)
+                    .map(|i| serde_json::json!({"title": i.title, "subtitle": i.subtitle, "kind": action_kind(&i.action), "id": i.id}))
+                    .collect();
+                *record.borrow_mut() = serde_json::json!({
+                    "topic": title, "query": query, "timed_out": busy,
+                    "notice": ui.notice.text().to_string(), "rows": rows,
+                });
+                let first = ui.visible.borrow().first().cloned();
+                let safe = first.as_ref().is_some_and(|i| {
+                    !matches!(
+                        i.action,
+                        Action::Quit
+                            | Action::App(_)
+                            | Action::Open(_)
+                            | Action::System(_)
+                            | Action::Window(_)
+                            | Action::Script(_)
+                    ) && ![
+                        "terminate",
+                        "kill",
+                        "quit",
+                        "shred",
+                        "trash",
+                        "install",
+                        "restart",
+                    ]
+                    .iter()
+                    .any(|word| i.id.contains(word))
+                });
+                if safe {
+                    ui.error("");
+                    ui.list.select_row(ui.list.row_at_index(0).as_ref());
+                    ui.activate();
+                    since.set(std::time::Instant::now());
+                    stage.set(2);
+                } else {
+                    stage.set(3);
+                }
+            }
+            2 => {
+                let busy = !ui.booster_pending.borrow().is_empty();
+                if (busy || elapsed < Duration::from_millis(2500))
+                    && elapsed < Duration::from_secs(20)
+                {
+                    return glib::ControlFlow::Continue;
+                }
+                record.borrow_mut()["activated"] = serde_json::json!({
+                    "notice": ui.notice.text().to_string(),
+                    "visible": ui.window.is_visible(),
+                    "page_rows": ui.visible.borrow().iter().take(3).map(|i| i.title.clone()).collect::<Vec<_>>(),
+                });
+                ui.picking_color.set(false);
+                stage.set(3);
+            }
+            _ => {
+                writeln!(out, "{}", record.borrow()).unwrap();
+                index.set(index.get() + 1);
+                stage.set(0);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
