@@ -10115,8 +10115,13 @@ fn feature_matrix(ui: Rc<Ui>) {
                     "page_rows": ui.visible.borrow().iter().take(3).map(|i| i.title.clone()).collect::<Vec<_>>(),
                 });
                 ui.picking_color.set(false);
-                if let Some(ruler) = ui.measurement_window.borrow().as_ref() {
-                    ruler.window.close();
+                let ruler = ui
+                    .measurement_window
+                    .borrow()
+                    .as_ref()
+                    .map(|r| r.window.clone());
+                if let Some(window) = ruler {
+                    window.close();
                 }
                 stage.set(3);
             }

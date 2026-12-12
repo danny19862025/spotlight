@@ -57,11 +57,14 @@ jobs:
           $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'spotlight-appdata'
           $env:SPOTLIGHT_MATRIX_OUT = Join-Path $env:RUNNER_TEMP 'feature-matrix.jsonl'
-          $p = Start-Process $exe -ArgumentList '--smoke-test','--feature-matrix' -PassThru
+          $log = Join-Path $env:RUNNER_TEMP 'feature-matrix.log'
+          $p = Start-Process $exe -ArgumentList '--smoke-test','--feature-matrix' -PassThru -RedirectStandardError $log
           if (-not $p.WaitForExit(1500000)) { $p.Kill(); Write-Warning 'Feature matrix timed out' }
           Copy-Item $env:SPOTLIGHT_MATRIX_OUT dist/ -ErrorAction SilentlyContinue
           Write-Host '----- FEATURE MATRIX -----'
           Get-Content $env:SPOTLIGHT_MATRIX_OUT -Encoding utf8
+          Write-Host '----- STDERR -----'
+          Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
           name: spotlight-windows-x64
