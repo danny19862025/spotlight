@@ -619,11 +619,11 @@ pub mod windows {
             Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
         },
         System::Threading::{
-            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
         },
         UI::WindowsAndMessaging::{
-            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+            BringWindowToTop, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
             GetWindowPlacement, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
             IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SW_RESTORE,
             SW_SHOWMAXIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow,
@@ -750,12 +750,29 @@ pub mod windows {
             // a released Alt key counts as input and lifts that lock.
             if SetForegroundWindow(hwnd) == 0 {
                 let _ = super::press(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_MENU);
-                if SetForegroundWindow(hwnd) == 0 {
+                if SetForegroundWindow(hwnd) == 0 && !attached_focus(hwnd) {
                     return Err("Windows did not allow switching to that window".into());
                 }
             }
         }
         Ok("Switched window".into())
+    }
+
+    /// Shares input state with the current front window's thread so the
+    /// foreground lock treats this call as coming from that app.
+    unsafe fn attached_focus(hwnd: HWND) -> bool {
+        unsafe {
+            let front = GetForegroundWindow();
+            let theirs = GetWindowThreadProcessId(front, std::ptr::null_mut());
+            let ours = GetCurrentThreadId();
+            let attached = theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, 1) != 0;
+            BringWindowToTop(hwnd);
+            let done = SetForegroundWindow(hwnd) != 0;
+            if attached {
+                AttachThreadInput(ours, theirs, 0);
+            }
+            done || GetForegroundWindow() == hwnd
+        }
     }
 
     /// Asks one window, or every window of its app, to close normally.
