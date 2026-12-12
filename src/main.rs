@@ -38,6 +38,7 @@ mod localai;
 mod localtools;
 mod localtools_ui;
 mod measure;
+#[cfg(not(windows))]
 mod mpris;
 mod offline;
 mod opener;
@@ -66,6 +67,8 @@ mod wasmplugins;
 mod windowing;
 #[cfg(windows)]
 mod winplat;
+#[cfg(windows)]
+mod winsys;
 mod workflow;
 #[cfg(test)]
 mod workflow_smoke;
@@ -1116,10 +1119,7 @@ impl Ui {
                         ui.refresh();
                         ui.error(&message);
                         if should_open {
-                            match gio::AppInfo::launch_default_for_uri(
-                                &quicknote::open_uri(&note),
-                                None::<&gio::AppLaunchContext>,
-                            ) {
+                            match opener::open(&quicknote::open_uri(&note)) {
                                 Ok(()) => ui.window.set_visible(false),
                                 Err(error) => {
                                     ui.error(&format!("Note saved; could not open it: {error}"))
@@ -1607,7 +1607,28 @@ impl Ui {
             return;
         }
         self.window.set_visible(false);
+        #[cfg(windows)]
+        {
+            let receiver = winsys::pick_color();
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local(Duration::from_millis(50), move || {
+                let Some(ui) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                match receiver.try_recv() {
+                    Ok(result) => ui.finish_color(result),
+                    Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        ui.finish_color(Err("The color picker stopped unexpectedly".into()))
+                    }
+                }
+                ui.refresh();
+                glib::ControlFlow::Break
+            });
+        }
+        #[cfg(not(windows))]
         let weak = Rc::downgrade(self);
+        #[cfg(not(windows))]
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -1720,6 +1741,24 @@ impl Ui {
         self.error("");
         self.window.set_visible(false);
         let weak = Rc::downgrade(self);
+        // Windows: capture every monitor once the launcher has left the screen.
+        #[cfg(windows)]
+        glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let image = winsys::capture_screen().map(|(width, height, pixels)| {
+                Some(gtk::gdk_pixbuf::Pixbuf::from_bytes(
+                    &glib::Bytes::from_owned(pixels),
+                    gtk::gdk_pixbuf::Colorspace::Rgb,
+                    true,
+                    8,
+                    width,
+                    height,
+                    width * 4,
+                ))
+            });
+            ui.finish_capture(screenshot, image);
+        });
+        #[cfg(not(windows))]
         glib::timeout_add_local_once(Duration::from_millis(300), move || {
             let Some(ui) = weak.upgrade() else { return };
             let bus = match gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) {
@@ -4885,6 +4924,12 @@ impl Ui {
             Action::Edit(p, n) => {
                 self.editor(p, Some(n));
                 return;
+            }
+            #[cfg(windows)]
+            Action::System(args) if args[0] == "loginctl" => winsys::lock(),
+            #[cfg(windows)]
+            Action::System(args) if args[0] == "systemsettings" => {
+                winplat::shell_open("ms-settings:")
             }
             Action::System(args) => Command::new(&args[0])
                 .args(&args[1..])
@@ -10042,6 +10087,14 @@ fn feature_matrix(ui: Rc<Ui>) {
                     ui.error("");
                     ui.list.select_row(ui.list.row_at_index(0).as_ref());
                     ui.activate();
+                    // Answer the color picker with a click, as a person would.
+                    #[cfg(windows)]
+                    if first
+                        .as_ref()
+                        .is_some_and(|i| matches!(i.action, Action::PickColor))
+                    {
+                        glib::timeout_add_local_once(Duration::from_millis(800), winsys::click);
+                    }
                     since.set(std::time::Instant::now());
                     stage.set(2);
                 } else {
@@ -10058,9 +10111,13 @@ fn feature_matrix(ui: Rc<Ui>) {
                 record.borrow_mut()["activated"] = serde_json::json!({
                     "notice": ui.notice.text().to_string(),
                     "visible": ui.window.is_visible(),
+                    "measure_window": ui.measurement_window.borrow().is_some(),
                     "page_rows": ui.visible.borrow().iter().take(3).map(|i| i.title.clone()).collect::<Vec<_>>(),
                 });
                 ui.picking_color.set(false);
+                if let Some(ruler) = ui.measurement_window.borrow().as_ref() {
+                    ruler.window.close();
+                }
                 stage.set(3);
             }
             _ => {

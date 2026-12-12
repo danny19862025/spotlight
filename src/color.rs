@@ -99,6 +99,7 @@ pub fn formats(hex: &str) -> Result<Vec<Format>, String> {
     ])
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub fn response(value: &glib::Variant) -> Result<Option<String>, String> {
     let (status, values) = value
         .get::<(u32, HashMap<String, glib::Variant>)>()

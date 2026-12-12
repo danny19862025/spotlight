@@ -806,8 +806,7 @@ pub fn execute(operation: Operation) -> Result<String, String> {
             if !valid_web_url(&url) {
                 return Err("Invalid GitHub result URL".into());
             }
-            gio::AppInfo::launch_default_for_uri(&url, None::<&gio::AppLaunchContext>)
-                .map_err(|e| e.to_string())?;
+            crate::opener::open(&url)?;
             Ok("Opened in browser".into())
         }
         Operation::Inspect { .. } => {

@@ -1,6 +1,9 @@
+#[cfg(not(windows))]
 use gtk::{gio, prelude::*};
+#[cfg(not(windows))]
 const REASON: &str = "Spotlight Caffeinate: keep the screen and computer awake";
 
+#[cfg(not(windows))]
 struct Cookie {
     service: &'static str,
     path: &'static str,
@@ -9,12 +12,42 @@ struct Cookie {
     value: u32,
 }
 
+/// Windows: keeps the display and computer awake through the power manager.
+#[cfg(windows)]
+pub struct Inhibitor {
+    active: bool,
+}
+
+#[cfg(windows)]
+impl Inhibitor {
+    pub fn start() -> Result<Self, String> {
+        crate::winsys::keep_awake(true)?;
+        Ok(Self { active: true })
+    }
+
+    pub fn stop(&mut self) -> Result<(), String> {
+        if std::mem::take(&mut self.active) {
+            crate::winsys::keep_awake(false)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Inhibitor {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
 /// KDE releases these inhibitors if this application's D-Bus connection exits.
+#[cfg(not(windows))]
 pub struct Inhibitor {
     bus: gio::DBusConnection,
     cookies: Vec<Cookie>,
 }
 
+#[cfg(not(windows))]
 impl Inhibitor {
     pub fn start() -> Result<Self, String> {
         let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
@@ -104,6 +137,7 @@ impl Inhibitor {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for Inhibitor {
     fn drop(&mut self) {
         for cookie in &self.cookies {

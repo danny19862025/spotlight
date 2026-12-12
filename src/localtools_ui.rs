@@ -8,6 +8,13 @@ impl Ui {
     pub(super) fn execute_local(self: &Rc<Self>, operation: Operation) {
         match operation {
             Operation::Screenshot => self.capture_screen(true),
+            #[cfg(windows)]
+            Operation::Open(uri) => {
+                if let Err(e) = crate::opener::open(&uri) {
+                    self.error(&e);
+                }
+            }
+            #[cfg(not(windows))]
             Operation::Open(uri) => {
                 let ui = self.clone();
                 gio::AppInfo::launch_default_for_uri_async(

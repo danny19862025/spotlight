@@ -166,11 +166,7 @@ impl Ui {
                     if !path.exists() {
                         todos::write(&path, "", &text)?;
                     }
-                    gio::AppInfo::launch_default_for_uri(
-                        &gio::File::for_path(&path).uri(),
-                        None::<&gio::AppLaunchContext>,
-                    )
-                    .map_err(|e| e.to_string())
+                    crate::opener::open(&gio::File::for_path(&path).uri())
                 });
                 if let Err(e) = result {
                     self.error(&e);

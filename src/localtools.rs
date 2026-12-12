@@ -37,7 +37,11 @@ impl Tool {
 }
 #[derive(Clone, Debug)]
 pub enum Operation {
-    Music { player: String, command: String },
+    Music {
+        #[cfg_attr(windows, allow(dead_code))]
+        player: String,
+        command: String,
+    },
     Open(String),
     File(Tool, PathBuf),
     Pick(Tool),
@@ -227,6 +231,35 @@ fn music(command: &str, search: &str) -> Result<Vec<Entry>, String> {
             Operation::Open(uri.clone()),
         ));
     }
+    // Windows has no MPRIS; media keys reach the app that is playing.
+    #[cfg(windows)]
+    {
+        let commands: Vec<&str> = if command == "controls" {
+            vec!["play-pause", "next", "previous", "stop"]
+        } else if !uri.is_empty() {
+            vec![]
+        } else {
+            vec![command]
+        };
+        for cmd in commands {
+            let (title, key) = match cmd {
+                "next" => ("Next track", "next"),
+                "previous" => ("Previous track", "previous"),
+                "stop" => ("Stop", "stop"),
+                _ => ("Play / Pause", "play-pause"),
+            };
+            rows.push(action(
+                title,
+                "Media key · controls the app that is playing",
+                "Music",
+                Operation::Music {
+                    player: "windows".into(),
+                    command: key.into(),
+                },
+            ));
+        }
+    }
+    #[cfg(not(windows))]
     for player in crate::mpris::players()? {
         if command != "play"
             && !search.is_empty()
@@ -293,6 +326,12 @@ pub fn available(program: &str) -> bool {
 
 pub fn execute(operation: Operation) -> Result<Outcome, String> {
     match operation {
+        #[cfg(windows)]
+        Operation::Music { command, .. } => {
+            crate::winsys::media(&command)?;
+            Ok(Outcome::Message(format!("Media key · {command}")))
+        }
+        #[cfg(not(windows))]
         Operation::Music { player, command } => {
             crate::mpris::control(&player, &command)?;
             Ok(Outcome::Message(format!("{command} · {player}")))

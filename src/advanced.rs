@@ -348,7 +348,53 @@ fn ip(public: bool) -> Result<Vec<Entry>, String> {
     }
     Ok(rows)
 }
+#[cfg(windows)]
+fn windows_stats(kind: &str) -> Option<Result<Vec<Entry>, String>> {
+    use crate::winsys;
+    Some(match kind {
+        "ram" => winsys::memory().map(|(total, available)| {
+            let value = format!(
+                "{} / {} RAM",
+                human(total.saturating_sub(available)),
+                human(total)
+            );
+            vec![copy(
+                &value,
+                format!("{} available · Enter copies", human(available)),
+                value.clone(),
+            )]
+        }),
+        "uptime" => {
+            let seconds = winsys::uptime_seconds();
+            let value = format!(
+                "{}d {}h {}m uptime",
+                seconds / 86400,
+                seconds % 86400 / 3600,
+                seconds % 3600 / 60
+            );
+            Ok(vec![copy(&value, "Since Windows started", value.clone())])
+        }
+        "battery" => Ok(match winsys::battery() {
+            Some((percent, charging)) => {
+                let value = format!(
+                    "{percent}% · {}",
+                    if charging { "Charging" } else { "On battery" }
+                );
+                vec![copy(&value, "Battery", value.clone())]
+            }
+            None => vec![hint(
+                "No battery detected",
+                "This computer may run on mains power",
+            )],
+        }),
+        _ => return None,
+    })
+}
 fn stats(kind: &str) -> Result<Vec<Entry>, String> {
+    #[cfg(windows)]
+    if let Some(rows) = windows_stats(kind) {
+        return rows;
+    }
     match kind {
         "ram" => {
             let body = fs::read_to_string("/proc/meminfo").map_err(|e| e.to_string())?;

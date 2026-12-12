@@ -1,3 +1,5 @@
+// Windows uses winsys for these commands; the Linux helpers stay unused there.
+#![cfg_attr(windows, allow(dead_code))]
 use gtk::{gio, glib, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, path::PathBuf, process::Command as Process};
@@ -141,6 +143,19 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    #[cfg(windows)]
+    pub fn read() -> Self {
+        Self {
+            speakers: Err("Windows volume".into()),
+            mic: Err("Not available on Windows".into()),
+            wifi: Err("Opens Windows Wi-Fi settings".into()),
+            bluetooth: Err("Opens Windows Bluetooth settings".into()),
+            dnd: Err("Opens Windows notification settings".into()),
+            theme: theme(),
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn read() -> Self {
         Self {
             speakers: audio(false),
@@ -168,7 +183,8 @@ impl Snapshot {
             }
             Command::DarkMode => match &self.theme {
                 Ok(t) => format!(
-                    "KDE {} mode · {} · switch to {}",
+                    "{} {} mode · {} · switch to {}",
+                    if cfg!(windows) { "Windows" } else { "KDE" },
                     if t.dark { "dark" } else { "light" },
                     t.scheme,
                     if t.dark { "light" } else { "dark" }
@@ -367,6 +383,16 @@ fn dark_colors(text: &str) -> Option<bool> {
     Some(rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 < 128.)
 }
 
+#[cfg(windows)]
+fn theme() -> Result<Theme, String> {
+    let dark = crate::winsys::dark_mode();
+    Ok(Theme {
+        scheme: if dark { "Dark" } else { "Light" }.into(),
+        dark,
+    })
+}
+
+#[cfg(not(windows))]
 fn theme() -> Result<Theme, String> {
     let text = fs::read_to_string(config_home().join("kdeglobals")).map_err(|e| e.to_string())?;
     let scheme = ini(&text, "General", "ColorScheme")
@@ -498,6 +524,30 @@ fn toggle_theme() -> Result<String, String> {
     ))
 }
 
+#[cfg(windows)]
+pub fn execute(command: Command) -> Result<String, String> {
+    use crate::winsys;
+    let settings = |page: &str, what: &str| {
+        crate::winplat::shell_open(&format!("ms-settings:{page}"))
+            .map(|()| format!("Opened Windows {what} settings"))
+    };
+    match command {
+        Command::EmptyTrash => winsys::empty_recycle_bin().map(|()| "Recycle Bin emptied".into()),
+        Command::DarkMode => winsys::toggle_dark_mode()
+            .map(|dark| format!("{} mode on", if dark { "Dark" } else { "Light" })),
+        Command::VolumeUp => winsys::volume("up").map(|()| "Volume up".into()),
+        Command::VolumeDown => winsys::volume("down").map(|()| "Volume down".into()),
+        Command::VolumeMute => winsys::volume("mute").map(|()| "Mute toggled".into()),
+        Command::MicUp | Command::MicDown | Command::MicMute => {
+            Err("Microphone control is not available on Windows · use Sound settings".into())
+        }
+        Command::Wifi => settings("network-wifi", "Wi-Fi"),
+        Command::Bluetooth => settings("bluetooth", "Bluetooth"),
+        Command::DoNotDisturb => settings("notifications", "notification"),
+    }
+}
+
+#[cfg(not(windows))]
 pub fn execute(command: Command) -> Result<String, String> {
     match command {
         Command::EmptyTrash => {

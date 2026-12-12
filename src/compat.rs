@@ -76,6 +76,7 @@ pub mod fs {
     }
 
     pub trait MetadataExt {
+        #[allow(dead_code)]
         fn uid(&self) -> u32;
         fn dev(&self) -> u64;
         fn ino(&self) -> u64;

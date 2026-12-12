@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use crate::compat::fs::MetadataExt;
 use crate::core;
 use serde_json::Value;
@@ -290,6 +291,43 @@ pub fn fetch(query: &Query) -> Result<Vec<Entry>, String> {
     }
 }
 
+#[cfg(windows)]
+pub fn process_identity(pid: u32) -> Result<u64, String> {
+    crate::winsys::process_identity(pid)
+}
+#[cfg(windows)]
+fn processes(filter: &str) -> Result<Vec<Entry>, String> {
+    let mut found = Vec::new();
+    for (pid, name) in crate::winsys::processes()? {
+        if !filter.is_empty() && !name.to_lowercase().contains(filter) && pid.to_string() != filter
+        {
+            continue;
+        }
+        let Ok(started) = process_identity(pid) else {
+            continue;
+        };
+        found.push((
+            name.to_lowercase(),
+            pid,
+            entry(
+                format!("Terminate {name} · PID {pid}"),
+                "Asks the app to close",
+                "Kill",
+                Operation::Terminate { pid, started },
+            ),
+        ));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut result: Vec<_> = found.into_iter().take(100).map(|(_, _, e)| e).collect();
+    if result.is_empty() {
+        result.push(hint(
+            "No matching processes",
+            "Type kill firefox or kill <PID> · only your own processes are listed",
+        ));
+    }
+    Ok(result)
+}
+#[cfg(unix)]
 pub fn process_identity(pid: u32) -> Result<u64, String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat"))
         .map_err(|_| "Process has already exited")?;
@@ -304,6 +342,7 @@ pub fn process_identity(pid: u32) -> Result<u64, String> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| "Could not identify process".into())
 }
+#[cfg(unix)]
 fn processes(filter: &str) -> Result<Vec<Entry>, String> {
     let uid = fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
     let mut found = Vec::new();
@@ -649,7 +688,11 @@ pub fn execute(operation: Operation) -> Result<String, String> {
         Operation::SwitchDesktop(id) => crate::windowing::switch_desktop(&id),
         Operation::Terminate { pid, started } => {
             signal_process(pid, started, 15)?;
-            Ok(format!("Sent SIGTERM to PID {pid}"))
+            Ok(if cfg!(windows) {
+                format!("Asked PID {pid} to close")
+            } else {
+                format!("Sent SIGTERM to PID {pid}")
+            })
         }
         Operation::ViewRepo(path) => {
             run(
@@ -711,6 +754,14 @@ pub fn execute(operation: Operation) -> Result<String, String> {
         _ => Err("This operation belongs in the launcher UI".into()),
     }
 }
+#[cfg(windows)]
+pub fn signal_process(pid: u32, started: u64, signal: i32) -> Result<(), String> {
+    if !matches!(signal, 9 | 15) || pid <= 4 || pid == std::process::id() {
+        return Err("Process changed or exited; search again".into());
+    }
+    crate::winsys::terminate(pid, started, signal == 9)
+}
+#[cfg(unix)]
 pub fn signal_process(pid: u32, started: u64, signal: i32) -> Result<(), String> {
     if !matches!(signal, 9 | 15)
         || pid <= 1
@@ -728,10 +779,6 @@ pub fn signal_process(pid: u32, started: u64, signal: i32) -> Result<(), String>
         return Err("Only your own processes can be terminated".into());
     }
     terminate(pid, started, signal)
-}
-#[cfg(windows)]
-fn terminate(_pid: u32, _started: u64, _signal: i32) -> Result<(), String> {
-    Err("Ending processes from Spotlight is only available on Linux".into())
 }
 #[cfg(unix)]
 fn terminate(pid: u32, started: u64, signal: i32) -> Result<(), String> {

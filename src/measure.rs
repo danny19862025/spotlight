@@ -49,6 +49,7 @@ pub fn text(start: Point, end: Point) -> String {
     format!("{width:.0} × {height:.0} px · distance {distance:.1} px")
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub fn response(value: &glib::Variant) -> Result<Option<Pixbuf>, String> {
     let (status, values) = value
         .get::<(u32, HashMap<String, glib::Variant>)>()
