@@ -626,8 +626,10 @@ fn definitions(word: &str) -> Result<Vec<Entry>, String> {
     decode_definitions(word, &output)
 }
 fn decode_definitions(word: &str, output: &str) -> Result<Vec<Entry>, String> {
-    let entries: Value =
-        serde_json::from_str(output).map_err(|_| "Dictionary returned an invalid response")?;
+    let entries: Value = serde_json::from_str(output).map_err(|_| {
+        let start: String = output.trim().chars().take(80).collect();
+        format!("Dictionary returned an invalid response: {start}")
+    })?;
     if entries.get("title").and_then(Value::as_str) == Some("No Definitions Found") {
         return Err(format!("No definition found for “{word}”"));
     }

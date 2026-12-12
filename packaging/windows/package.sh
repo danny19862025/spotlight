@@ -13,6 +13,8 @@ rm -rf "$root" "dist/$name.zip"
 mkdir -p "$root/bin" "$root/lib" "$root/share/glib-2.0" "$root/share/icons/hicolor/scalable/apps"
 
 cp "$binary" "$root/bin/spotlight.exe"
+# ripgrep powers file content search (rg phrase, in: folder phrase).
+if [ -f "$prefix/bin/rg.exe" ]; then cp "$prefix/bin/rg.exe" "$root/bin/"; fi
 
 # GDK-Pixbuf loaders (SVG, PNG, ...) and the loader cache.
 pixbuf=lib/gdk-pixbuf-2.0
@@ -23,6 +25,7 @@ fi
 # Every MSYS2 DLL that the program or a loader needs, found recursively by ldd.
 {
     ldd "$root/bin/spotlight.exe"
+    if [ -f "$root/bin/rg.exe" ]; then ldd "$root/bin/rg.exe"; fi
     find "$root/lib" -name '*.dll' -exec ldd {} \;
 } | awk -v p="$prefix/bin/" 'index($3, p) == 1 { print $3 }' | sort -u | while read -r dll; do
     cp -n "$dll" "$root/bin/"

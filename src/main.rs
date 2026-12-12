@@ -10020,6 +10020,12 @@ fn feature_matrix(ui: Rc<Ui>) {
     let mut cases = guide::examples("notepad");
     let mut seen = std::collections::HashSet::new();
     cases.retain(|(_, query)| seen.insert(query.to_lowercase()));
+    // SPOTLIGHT_MATRIX_SKIP=N starts at case N, to rerun the end quickly.
+    let skip = std::env::var("SPOTLIGHT_MATRIX_SKIP")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    cases.drain(..skip.min(cases.len()));
     for extra in [
         "pick color",
         "measure",
@@ -10027,6 +10033,12 @@ fn feature_matrix(ui: Rc<Ui>) {
         "2+2",
         "emoji smile",
         "clip",
+        "window notepad",
+        "layout save matrix",
+        "layout matrix",
+        "uptime",
+        "battery",
+        "disk",
     ] {
         cases.push(("extra".into(), extra.into()));
     }

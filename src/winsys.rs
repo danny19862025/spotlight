@@ -458,6 +458,26 @@ pub fn empty_recycle_bin() -> Result<(), String> {
     }
 }
 
+pub fn set_wallpaper(path: &std::path::Path) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
+    };
+    let path = wide(path);
+    let done = unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            path.as_ptr() as *mut _,
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+    };
+    if done != 0 {
+        Ok(())
+    } else {
+        Err("Windows could not set this image as the wallpaper".into())
+    }
+}
+
 pub fn lock() -> Result<(), String> {
     if unsafe { LockWorkStation() } != 0 {
         Ok(())
@@ -584,5 +604,280 @@ pub fn terminate(pid: u32, started: u64, force: bool) -> Result<(), String> {
         } else {
             Err("Process exited or could not be ended; search again".into())
         }
+    }
+}
+
+// ----------------------------------------------------------------- app windows
+
+/// Top-level app windows: switching, closing and saving layouts.
+pub mod windows {
+    use crate::windowing::{Placement, Window};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HWND, LPARAM, RECT},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
+        },
+        System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
+        UI::WindowsAndMessaging::{
+            EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+            GetWindowPlacement, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+            IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SW_RESTORE,
+            SW_SHOWMAXIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow,
+            SetWindowPlacement, ShowWindow, WINDOWPLACEMENT, WM_CLOSE, WS_EX_TOOLWINDOW,
+        },
+    };
+
+    fn handle(id: &str) -> Result<HWND, String> {
+        let value = usize::from_str_radix(id, 16).map_err(|_| "Invalid window identity")?;
+        let hwnd = value as HWND;
+        if value == 0 || unsafe { IsWindow(hwnd) } == 0 {
+            return Err("That window has closed · search again".into());
+        }
+        Ok(hwnd)
+    }
+
+    fn title(hwnd: HWND) -> String {
+        let length = unsafe { GetWindowTextLengthW(hwnd) };
+        if length <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u16; length as usize + 1];
+        let copied = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+        String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
+    }
+
+    fn pid(hwnd: HWND) -> u32 {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        pid
+    }
+
+    /// The program name without ".exe", such as "chrome" or "Code".
+    fn app(pid: u32) -> String {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return String::new();
+            }
+            let mut buffer = [0u16; 1024];
+            let mut size = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                buffer.as_mut_ptr(),
+                &mut size,
+            ) != 0;
+            CloseHandle(process);
+            if !ok {
+                return String::new();
+            }
+            let path = String::from_utf16_lossy(&buffer[..size as usize]);
+            std::path::Path::new(&path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Windows a person would see in Alt+Tab.
+    fn app_window(hwnd: HWND) -> bool {
+        unsafe {
+            let mut cloaked = 0u32;
+            let hidden_by_shell = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked as *mut u32).cast(),
+                4,
+            ) == 0
+                && cloaked != 0;
+            IsWindowVisible(hwnd) != 0
+                && GetWindow(hwnd, GW_OWNER).is_null()
+                && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+                && !hidden_by_shell
+                && GetWindowTextLengthW(hwnd) > 0
+        }
+    }
+
+    unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> i32 {
+        let list = unsafe { &mut *(list as *mut Vec<usize>) };
+        if app_window(hwnd) {
+            list.push(hwnd as usize);
+        }
+        1
+    }
+
+    fn handles() -> Vec<HWND> {
+        let mut list: Vec<usize> = Vec::new();
+        unsafe { EnumWindows(Some(collect), &mut list as *mut Vec<usize> as LPARAM) };
+        let own = std::process::id();
+        list.into_iter()
+            .map(|h| h as HWND)
+            .filter(|&h| pid(h) != own)
+            .collect()
+    }
+
+    pub fn list() -> Result<Vec<Window>, String> {
+        let active = unsafe { GetForegroundWindow() };
+        Ok(handles()
+            .into_iter()
+            .take(200)
+            .map(|hwnd| {
+                let pid = pid(hwnd);
+                Window {
+                    id: format!("{:x}", hwnd as usize),
+                    title: title(hwnd),
+                    app: app(pid),
+                    pid,
+                    active: hwnd == active,
+                    minimized: unsafe { IsIconic(hwnd) } != 0,
+                    desktops: Vec::new(),
+                }
+            })
+            .collect())
+    }
+
+    pub fn focus(id: &str) -> Result<String, String> {
+        let hwnd = handle(id)?;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            if SetForegroundWindow(hwnd) == 0 {
+                return Err("Windows did not allow switching to that window".into());
+            }
+        }
+        Ok("Switched window".into())
+    }
+
+    /// Asks one window, or every window of its app, to close normally.
+    pub fn close(id: &str, expected_pid: u32, all: bool) -> Result<String, String> {
+        let hwnd = handle(id)?;
+        let owner = pid(hwnd);
+        if expected_pid != 0 && owner != expected_pid {
+            return Err("That window changed · search again".into());
+        }
+        let targets: Vec<HWND> = if all {
+            handles().into_iter().filter(|&h| pid(h) == owner).collect()
+        } else {
+            vec![hwnd]
+        };
+        let mut count = 0;
+        for target in targets {
+            if unsafe { PostMessageW(target, WM_CLOSE, 0, 0) } != 0 {
+                count += 1;
+            }
+        }
+        Ok(format!("Requested a normal close for {count} window(s)"))
+    }
+
+    fn placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {
+        let mut value: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        value.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        (unsafe { GetWindowPlacement(hwnd, &mut value) } != 0).then_some(value)
+    }
+
+    pub fn capture_layout() -> Result<Vec<Placement>, String> {
+        let placements: Vec<Placement> = handles()
+            .into_iter()
+            .filter_map(|hwnd| {
+                let place = placement(hwnd)?;
+                let rect = place.rcNormalPosition;
+                let maximized = unsafe { IsZoomed(hwnd) } != 0;
+                Some(Placement {
+                    id: format!("{:x}", hwnd as usize),
+                    app: app(pid(hwnd)),
+                    title: title(hwnd),
+                    x: f64::from(rect.left),
+                    y: f64::from(rect.top),
+                    width: f64::from(rect.right - rect.left),
+                    height: f64::from(rect.bottom - rect.top),
+                    minimized: unsafe { IsIconic(hwnd) } != 0,
+                    fullscreen: false,
+                    vertical: maximized,
+                    horizontal: maximized,
+                    desktops: Vec::new(),
+                })
+            })
+            .collect();
+        if placements.is_empty() {
+            return Err("No application windows to save".into());
+        }
+        Ok(placements)
+    }
+
+    /// Same-session window first, then a unique app + title match, then a
+    /// unique app match. Ambiguous and missing windows are skipped.
+    pub fn restore_layout(placements: &[Placement]) -> Result<String, String> {
+        let open: Vec<(HWND, String, String)> = handles()
+            .into_iter()
+            .map(|h| (h, app(pid(h)), title(h)))
+            .collect();
+        let (mut restored, mut missing) = (0, 0);
+        let mut used = std::collections::HashSet::new();
+        for saved in placements {
+            let unique = |matches: Vec<HWND>| (matches.len() == 1).then(|| matches[0]);
+            let target = open
+                .iter()
+                .find(|(h, app, _)| format!("{:x}", *h as usize) == saved.id && *app == saved.app)
+                .map(|(h, ..)| *h)
+                .or_else(|| {
+                    unique(
+                        open.iter()
+                            .filter(|(h, app, title)| {
+                                *app == saved.app
+                                    && *title == saved.title
+                                    && !used.contains(&(*h as usize))
+                            })
+                            .map(|(h, ..)| *h)
+                            .collect(),
+                    )
+                })
+                .or_else(|| {
+                    unique(
+                        open.iter()
+                            .filter(|(h, app, _)| {
+                                *app == saved.app && !used.contains(&(*h as usize))
+                            })
+                            .map(|(h, ..)| *h)
+                            .collect(),
+                    )
+                });
+            let Some(hwnd) = target else {
+                missing += 1;
+                continue;
+            };
+            used.insert(hwnd as usize);
+            let Some(mut place) = placement(hwnd) else {
+                missing += 1;
+                continue;
+            };
+            let rect = RECT {
+                left: saved.x as i32,
+                top: saved.y as i32,
+                right: (saved.x + saved.width) as i32,
+                bottom: (saved.y + saved.height) as i32,
+            };
+            // Keep the window where it is if its saved screen is gone.
+            if !unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_null() {
+                place.rcNormalPosition = rect;
+            }
+            place.showCmd = if saved.minimized {
+                SW_SHOWMINNOACTIVE as u32
+            } else if saved.vertical && saved.horizontal {
+                SW_SHOWMAXIMIZED as u32
+            } else {
+                SW_SHOWNORMAL as u32
+            };
+            if unsafe { SetWindowPlacement(hwnd, &place) } != 0 {
+                restored += 1;
+            } else {
+                missing += 1;
+            }
+        }
+        Ok(format!("Restored {restored} windows · {missing} missing"))
     }
 }

@@ -288,6 +288,21 @@ fn human(bytes: u64) -> String {
 }
 fn ip(public: bool) -> Result<Vec<Entry>, String> {
     let mut rows = Vec::new();
+    // Windows has no `ip`; the address used for outgoing traffic is found by
+    // pointing a UDP socket at a documentation address (nothing is sent).
+    #[cfg(windows)]
+    match std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| socket.connect("192.0.2.1:9").map(|()| socket))
+        .and_then(|socket| socket.local_addr())
+    {
+        Ok(address) if !address.ip().is_unspecified() => {
+            let value = address.ip().to_string();
+            rows.push(copy(&value, "Local · this PC", value.clone()));
+        }
+        Ok(_) => rows.push(hint("Local IP unavailable", "No network connection")),
+        Err(error) => rows.push(hint("Local IP unavailable", error.to_string())),
+    }
+    #[cfg(not(windows))]
     match boosters::run(Command::new("ip").args(["-j", "address", "show", "up"]), 4) {
         Ok(body) => {
             let value: Value =

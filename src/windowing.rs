@@ -1,3 +1,5 @@
+// Windows uses winsys::windows; the KWin bridge below is Linux-only.
+#![cfg_attr(windows, allow(dead_code, clippy::needless_return))]
 use crate::compat::fs::{OpenOptionsExt, PermissionsExt};
 use crate::{
     boosters::{self, Entry, Operation},
@@ -60,13 +62,20 @@ pub struct Placement {
     pub desktops: Vec<String>,
 }
 pub fn capture_layout() -> Result<Vec<Placement>, String> {
-    let payload = request(Request::CaptureLayout)?;
-    let placements: Vec<Placement> =
-        serde_json::from_str(&payload).map_err(|_| format!("Cannot capture layout: {payload}"))?;
-    if placements.is_empty() {
-        return Err("No application windows to save".into());
+    #[cfg(windows)]
+    {
+        return crate::winsys::windows::capture_layout();
     }
-    Ok(placements)
+    #[cfg(not(windows))]
+    {
+        let payload = request(Request::CaptureLayout)?;
+        let placements: Vec<Placement> = serde_json::from_str(&payload)
+            .map_err(|_| format!("Cannot capture layout: {payload}"))?;
+        if placements.is_empty() {
+            return Err("No application windows to save".into());
+        }
+        Ok(placements)
+    }
 }
 pub fn restore_layout(placements: &[Placement]) -> Result<String, String> {
     if placements.len() > 200
@@ -78,16 +87,23 @@ pub fn restore_layout(placements: &[Placement]) -> Result<String, String> {
     {
         return Err("Invalid saved window geometry".into());
     }
-    let payload = request(Request::RestoreLayout { placements })?;
-    let value: serde_json::Value =
-        serde_json::from_str(&payload).map_err(|_| "Invalid layout response")?;
-    if let Some(error) = value["error"].as_str() {
-        return Err(error.into());
+    #[cfg(windows)]
+    {
+        return crate::winsys::windows::restore_layout(placements);
     }
-    Ok(format!(
-        "Restored {} windows · {} missing",
-        value["restored"], value["missing"]
-    ))
+    #[cfg(not(windows))]
+    {
+        let payload = request(Request::RestoreLayout { placements })?;
+        let value: serde_json::Value =
+            serde_json::from_str(&payload).map_err(|_| "Invalid layout response")?;
+        if let Some(error) = value["error"].as_str() {
+            return Err(error.into());
+        }
+        Ok(format!(
+            "Restored {} windows · {} missing",
+            value["restored"], value["missing"]
+        ))
+    }
 }
 type Replies = Mutex<HashMap<String, mpsc::Sender<String>>>;
 static REPLIES: OnceLock<Replies> = OnceLock::new();
@@ -287,13 +303,20 @@ reply(normal.slice(0,200).map(w => ({{id:String(w.internalId),title:String(w.cap
     )
 }
 pub fn list() -> Result<Vec<Window>, String> {
-    let payload = request(Request::Windows)?;
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload)
-        && let Some(error) = value.get("error").and_then(|s| s.as_str())
+    #[cfg(windows)]
     {
-        return Err(error.into());
+        return crate::winsys::windows::list();
     }
-    serde_json::from_str(&payload).map_err(|_| "Invalid KWin window list".into())
+    #[cfg(not(windows))]
+    {
+        let payload = request(Request::Windows)?;
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload)
+            && let Some(error) = value.get("error").and_then(|s| s.as_str())
+        {
+            return Err(error.into());
+        }
+        serde_json::from_str(&payload).map_err(|_| "Invalid KWin window list".into())
+    }
 }
 pub fn fetch(query: &str) -> Result<Vec<Entry>, String> {
     let mut windows: Vec<_> = list()?
@@ -340,7 +363,11 @@ pub fn fetch(query: &str) -> Result<Vec<Entry>, String> {
     if rows.is_empty() {
         rows.push(boosters::hint(
             "No matching open windows",
-            "Type window chrome, window terminal, or window · KWin",
+            if cfg!(windows) {
+                "Type window chrome, window terminal, or window"
+            } else {
+                "Type window chrome, window terminal, or window · KWin"
+            },
         ));
     }
     Ok(rows)
@@ -353,15 +380,23 @@ pub fn focus(id: &str) -> Result<String, String> {
     {
         return Err("Invalid window identity".into());
     }
-    let response: serde_json::Value = serde_json::from_str(&request(Request::FocusWindow { id })?)
-        .map_err(|_| "Invalid KWin focus response")?;
-    if response["focused"] == true {
-        Ok("Switched window".into())
-    } else {
-        Err(response["error"]
-            .as_str()
-            .unwrap_or("KWin could not activate that window")
-            .into())
+    #[cfg(windows)]
+    {
+        return crate::winsys::windows::focus(id);
+    }
+    #[cfg(not(windows))]
+    {
+        let response: serde_json::Value =
+            serde_json::from_str(&request(Request::FocusWindow { id })?)
+                .map_err(|_| "Invalid KWin focus response")?;
+        if response["focused"] == true {
+            Ok("Switched window".into())
+        } else {
+            Err(response["error"]
+                .as_str()
+                .unwrap_or("KWin could not activate that window")
+                .into())
+        }
     }
 }
 pub fn close_window(id: &str, pid: u32, all: bool) -> Result<String, String> {
@@ -373,16 +408,23 @@ pub fn close_window(id: &str, pid: u32, all: bool) -> Result<String, String> {
     {
         return Err("Invalid window identity".into());
     }
-    let response: serde_json::Value =
-        serde_json::from_str(&request(Request::CloseWindow { id, pid, all })?)
-            .map_err(|_| "Invalid KWin close response")?;
-    if let Some(count) = response["closed"].as_u64() {
-        Ok(format!("Requested a normal close for {count} window(s)"))
-    } else {
-        Err(response["error"]
-            .as_str()
-            .unwrap_or("KWin could not close that window")
-            .into())
+    #[cfg(windows)]
+    {
+        return crate::winsys::windows::close(id, pid, all);
+    }
+    #[cfg(not(windows))]
+    {
+        let response: serde_json::Value =
+            serde_json::from_str(&request(Request::CloseWindow { id, pid, all })?)
+                .map_err(|_| "Invalid KWin close response")?;
+        if let Some(count) = response["closed"].as_u64() {
+            Ok(format!("Requested a normal close for {count} window(s)"))
+        } else {
+            Err(response["error"]
+                .as_str()
+                .unwrap_or("KWin could not close that window")
+                .into())
+        }
     }
 }
 pub fn desktops() -> Result<Vec<Desktop>, String> {
@@ -395,37 +437,48 @@ pub fn desktops() -> Result<Vec<Desktop>, String> {
     serde_json::from_str(&payload).map_err(|_| "Invalid KWin desktop list".into())
 }
 pub fn fetch_desktops(query: &str) -> Result<Vec<Entry>, String> {
-    let mut rows: Vec<_> = desktops()?
-        .into_iter()
-        .filter_map(|d| {
-            core::score(query, &format!("{} {}", d.number, d.name)).map(|score| (score, d))
-        })
-        .collect();
-    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.number.cmp(&b.1.number)));
-    let mut rows: Vec<_> = rows
-        .into_iter()
-        .map(|(_, d)| Entry {
-            title: format!("Desktop {} · {}", d.number, d.name),
-            detail: format!(
-                "{} · {} open windows · Enter to switch",
-                if d.current {
-                    "Current"
-                } else {
-                    "Virtual desktop"
-                },
-                d.windows
-            ),
-            badge: "Desktop",
-            operation: Some(Operation::SwitchDesktop(d.id)),
-        })
-        .collect();
-    if rows.is_empty() {
-        rows.push(boosters::hint(
-            "No matching virtual desktops",
-            "Search desktop <name or number> · configure desktops in KDE System Settings",
-        ));
+    #[cfg(windows)]
+    {
+        let _ = query;
+        return Ok(vec![boosters::hint(
+            "Virtual desktops · Win+Ctrl+Left or Right",
+            "Windows has no public way for apps to switch desktops · Win+Tab shows them all",
+        )]);
     }
-    Ok(rows)
+    #[cfg(not(windows))]
+    {
+        let mut rows: Vec<_> = desktops()?
+            .into_iter()
+            .filter_map(|d| {
+                core::score(query, &format!("{} {}", d.number, d.name)).map(|score| (score, d))
+            })
+            .collect();
+        rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.number.cmp(&b.1.number)));
+        let mut rows: Vec<_> = rows
+            .into_iter()
+            .map(|(_, d)| Entry {
+                title: format!("Desktop {} · {}", d.number, d.name),
+                detail: format!(
+                    "{} · {} open windows · Enter to switch",
+                    if d.current {
+                        "Current"
+                    } else {
+                        "Virtual desktop"
+                    },
+                    d.windows
+                ),
+                badge: "Desktop",
+                operation: Some(Operation::SwitchDesktop(d.id)),
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(boosters::hint(
+                "No matching virtual desktops",
+                "Search desktop <name or number> · configure desktops in KDE System Settings",
+            ));
+        }
+        Ok(rows)
+    }
 }
 pub fn fetch_switcher(query: &str) -> Result<Vec<Entry>, String> {
     let mut rows = fetch(query)?;

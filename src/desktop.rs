@@ -132,7 +132,12 @@ pub struct Snapshot {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
-            speakers: Err("Checking speakers…".into()),
+            speakers: Err(if cfg!(windows) {
+                "Windows volume"
+            } else {
+                "Checking speakers…"
+            }
+            .into()),
             mic: Err("Checking microphone…".into()),
             wifi: Err("Checking Wi-Fi…".into()),
             bluetooth: Err("Checking Bluetooth…".into()),

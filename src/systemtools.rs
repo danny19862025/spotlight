@@ -1,6 +1,6 @@
 use crate::compat::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use crate::{
-    boosters::{self, Entry, Operation as Op, entry, hint},
+    boosters::{Entry, Operation as Op, entry, hint},
     core,
 };
 #[cfg(unix)]
@@ -705,12 +705,17 @@ pub fn appearance(op: Operation) -> Result<Outcome, String> {
     match op {
         Operation::Wallpaper(path) => {
             regular(&path)?;
-            boosters::run(Command::new("plasma-apply-wallpaperimage").arg(&path), 15)?;
+            #[cfg(windows)]
+            crate::winsys::set_wallpaper(&path)?;
+            #[cfg(not(windows))]
+            crate::boosters::run(Command::new("plasma-apply-wallpaperimage").arg(&path), 15)?;
             Ok(Outcome::Wallpaper(path))
         }
         Operation::Accent(hex) => {
             let hex = accent(&hex)?;
-            boosters::run(
+            // Windows: Spotlight's own accent changes; the Windows accent stays.
+            #[cfg(not(windows))]
+            crate::boosters::run(
                 Command::new("plasma-apply-colorscheme").args(["--accent-color", &hex]),
                 10,
             )?;

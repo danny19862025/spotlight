@@ -29,6 +29,7 @@ jobs:
             mingw-w64-ucrt-x86_64-adwaita-icon-theme
             mingw-w64-ucrt-x86_64-sqlite3
             mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-ripgrep
       - run: rustc -vV && cargo clippy -V
       - run: cargo fetch --locked
       - run: cargo clippy --locked -- -D warnings
@@ -57,6 +58,8 @@ jobs:
           $exe = Join-Path $dir.FullName 'bin\spotlight.exe'
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'spotlight-appdata'
           $env:SPOTLIGHT_MATRIX_OUT = Join-Path $env:RUNNER_TEMP 'feature-matrix.jsonl'
+          # A window to find, switch to and save in a layout.
+          Start-Process notepad
           $log = Join-Path $env:RUNNER_TEMP 'feature-matrix.log'
           $p = Start-Process $exe -ArgumentList '--smoke-test','--feature-matrix' -PassThru -RedirectStandardError $log
           if (-not $p.WaitForExit(3000000)) { $p.Kill(); Write-Warning 'Feature matrix timed out' }

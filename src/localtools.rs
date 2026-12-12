@@ -137,7 +137,11 @@ pub fn fetch(query: &Query) -> Result<Vec<Entry>, String> {
     match query {
         Query::Screenshot => Ok(vec![action(
             "Take Screenshot",
-            "Capture once via portal · Tab for OCR, QR, Compress, Pin or Save",
+            if cfg!(windows) {
+                "Capture the whole screen · Tab for OCR, QR, Compress, Pin or Save"
+            } else {
+                "Capture once via portal · Tab for OCR, QR, Compress, Pin or Save"
+            },
             "Screen",
             Operation::Screenshot,
         )]),
